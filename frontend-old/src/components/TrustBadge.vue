@@ -1,0 +1,1 @@
+<script setup lang="ts">import {computed}from'vue';const props=defineProps<{score:number;label?:string}>();const tone=computed(()=>props.score>=.78?'':props.score>=.55?'warn':'risk')</script><template><span class="status" :class="tone">{{label||'可信度'}} {{Math.round(score*100)}}%</span></template>

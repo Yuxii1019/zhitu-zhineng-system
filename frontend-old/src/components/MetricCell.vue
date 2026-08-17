@@ -1,0 +1,1 @@
+<script setup lang="ts">defineProps<{label:string;value:string|number;foot?:string}>()</script><template><div class="metric"><div class="metric-label"><span>{{label}}</span><slot name="icon"/></div><div class="metric-value">{{value}}</div><div class="metric-foot">{{foot}}</div><i class="metric-accent"></i></div></template>

@@ -1,0 +1,402 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { api } from '@/api'
+import PageHeader from '@/components/PageHeader.vue'
+import AppIcon from '@/components/AppIcon.vue'
+import ProgressBar from '@/components/ProgressBar.vue'
+import EmptyState from '@/components/EmptyState.vue'
+
+const overview = ref<any>(null)
+const runs = ref<any[]>([])
+const selectedRun = ref<any>(null)
+const selectedCandidates = ref<any[]>([])
+const loading = ref(true)
+const preparing = ref(false)
+const backtesting = ref(false)
+const detailLoading = ref(false)
+const error = ref('')
+
+const startYear = ref(2020)
+const endYear = ref(2026)
+const topK = ref(30)
+const minSupport = ref(3)
+
+const yearRows = computed(() => overview.value?.yearStats || [])
+const latestBatch = computed(() => runs.value[0]?.batch_id || '')
+const latestRuns = computed(() => {
+  if (!latestBatch.value) return []
+  return runs.value
+    .filter(item => item.batch_id === latestBatch.value)
+    .sort((a, b) => Number(a.train_year) - Number(b.train_year))
+})
+const latestMean = computed(() => {
+  if (!latestRuns.value.length) return { precision: 0, f1: 0, trust: 0 }
+  const avg = (key: string) => latestRuns.value.reduce((sum, item) => sum + Number(item[key] || 0), 0) / latestRuns.value.length
+  return {
+    precision: avg('precision_score'),
+    f1: avg('f1_score'),
+    trust: avg('trust_score')
+  }
+})
+
+function fmtInt(value: unknown) {
+  return new Intl.NumberFormat('zh-CN').format(Number(value || 0))
+}
+
+function pct(value: unknown) {
+  return `${Math.round(Number(value || 0) * 100)}%`
+}
+
+function scopeLabel(value: string) {
+  if (value === 'HOLDOUT_1000') return '2026 固定 1000 条测试集'
+  if (value === 'GOVERNED_SNAPSHOT') return '当前治理快照验证'
+  return '完整下一年度验证' 
+}
+
+async function loadAll() {
+  loading.value = true
+  error.value = ''
+  try {
+    const [overviewData, runData] = await Promise.all([
+      api.temporalOverview(),
+      api.temporalRuns(80)
+    ])
+    overview.value = overviewData
+    runs.value = runData as unknown as any[]
+  } catch (err: any) {
+    error.value = err.message
+  } finally {
+    loading.value = false
+  }
+}
+
+async function prepareHoldout(reset = false) {
+  preparing.value = true
+  error.value = ''
+  try {
+    const result: any = await api.prepareTemporalHoldout(reset)
+    ElMessage.success(`已锁定 ${result.holdoutRows} 条 2026 测试数据`)
+    await loadAll()
+  } catch (err: any) {
+    error.value = err.message
+    ElMessage.error(err.message)
+  } finally {
+    preparing.value = false
+  }
+}
+
+async function runBacktest() {
+  if (startYear.value >= endYear.value) {
+    ElMessage.warning('开始年份必须早于结束年份')
+    return
+  }
+  backtesting.value = true
+  error.value = ''
+  try {
+    const result: any = await api.runTemporalBacktest(
+      startYear.value,
+      endYear.value,
+      topK.value,
+      minSupport.value
+    )
+    ElMessage.success(`完成 ${result.runs?.length || 0} 个年度窗口回测`)
+    await loadAll()
+    if (result.runs?.length) {
+      await openRun(result.runs[result.runs.length - 1].runId)
+    }
+  } catch (err: any) {
+    error.value = err.message
+    ElMessage.error(err.message)
+  } finally {
+    backtesting.value = false
+  }
+}
+
+async function openRun(runId: string) {
+  detailLoading.value = true
+  try {
+    const detail: any = await api.temporalRun(runId)
+    selectedRun.value = detail.run
+    selectedCandidates.value = detail.candidates || []
+  } catch (err: any) {
+    ElMessage.error(err.message)
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+onMounted(loadAll)
+</script>
+
+<template>
+  <div>
+    <PageHeader
+      eyebrow="年度时序实验"
+      title="新岗位预测与历史回测"
+      description="V10 支持阶段性快照回测：每完成至少 100 条 JD 治理后即可刷新并运行。实验只读取当前已经治理完成的可信记录，用 t 年岗位预测 t+1 年萌芽岗位；全量治理完成后再运行一次作为最终比赛结果。"
+    >
+      <button class="button secondary" type="button" @click="loadAll">
+        <AppIcon name="refresh" :size="16" />刷新
+      </button>
+      <button class="button primary" type="button" :disabled="preparing" @click="prepareHoldout(false)">
+        <AppIcon name="target" :size="16" />{{ preparing ? '正在锁定' : '锁定 2026 测试集' }}
+      </button>
+    </PageHeader>
+
+    <div v-if="error" class="inline-alert error">
+      <b>年度实验暂不可用</b>
+      <span>{{ error }}</span>
+    </div>
+
+    <div
+      v-if="overview && !overview.analysisReady"
+      class="inline-alert warn"
+    >
+      <b>当前快照尚不足 100 条</b>
+      <span>当前已治理 {{ fmtInt(overview.governedRows) }} 条，其中 {{ fmtInt(overview.validGovernedRows) }} 条通过质量门控。至少治理 {{ fmtInt(overview.analysisMinGovernedRows || 100) }} 条后即可运行阶段性回测。</span>
+    </div>
+
+    <div
+      v-else-if="overview && overview.analysisReady && !overview.fullGovernanceComplete"
+      class="inline-alert warn"
+    >
+      <b>当前为阶段性治理快照 V{{ fmtInt(overview.snapshotVersion) }}</b>
+      <span>现在可以直接运行年度回测。尚未出现在当前快照中的年份窗口会自动跳过；后续每新增约 100 条治理记录，点击“刷新”并重新回测即可更新结果。</span>
+    </div>
+
+    <div v-if="loading" class="loading-layout">
+      <div v-for="index in 4" :key="index" class="skeleton-block" />
+    </div>
+
+    <template v-else-if="overview">
+      <section class="metric-row compact four temporal-metrics">
+        <article class="metric-card tone-mint" v-reveal>
+          <span class="metric-label">历史原始岗位</span>
+          <strong class="metric-value">{{ fmtInt(overview.totalRows) }}</strong>
+          <p>{{ overview.rawTable }} · MySQL 原库直读</p>
+        </article>
+        <article class="metric-card" v-reveal="45">
+          <span class="metric-label">训练池 / 已治理</span>
+          <strong class="metric-value">{{ fmtInt(overview.validGovernedRows) }} / {{ fmtInt(overview.trainPoolRows) }}</strong>
+          <p>分子为真正进入年度模型的有效训练 JD</p>
+        </article>
+        <article class="metric-card tone-cream" v-reveal="90">
+          <span class="metric-label">2026 最终测试集</span>
+          <strong class="metric-value">{{ fmtInt(overview.holdoutRows) }} / 1,000</strong>
+          <p>{{ overview.holdoutReady ? '已固定，重复运行不会变化' : '尚未完成固定抽样' }}</p>
+        </article>
+        <article class="metric-card" v-reveal="135">
+          <span class="metric-label">发布日期索引</span>
+          <strong class="metric-value small-value">{{ overview.publishedAtIndexed ? 'READY' : '建议添加' }}</strong>
+          <p>百万级年度 GROUP BY 的关键性能项</p>
+        </article>
+      </section>
+
+      <section class="two-column-grid temporal-top-grid">
+        <article class="surface" v-reveal>
+          <header class="surface-head">
+            <div>
+              <h2>训练 / 测试数据划分</h2>
+              <p>不移动原始记录，只用 ID 清单锁定测试样本，因此不会破坏既有百万数据。</p>
+            </div>
+            <span class="status-badge good">无数据删除</span>
+          </header>
+          <div class="table-wrap compact-table-wrap">
+            <table class="data-table temporal-year-table">
+              <thead>
+                <tr>
+                  <th>年份</th>
+                  <th>原始总量</th>
+                  <th>原始训练池</th>
+                  <th>已治理</th>
+                  <th>有效训练</th>
+                  <th>测试</th>
+                  <th>用途</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in yearRows" :key="row.year">
+                  <td><b>{{ row.year }}</b></td>
+                  <td class="mono">{{ fmtInt(row.totalRows) }}</td>
+                  <td class="mono">{{ fmtInt(row.rawTrainRows) }}</td>
+                  <td class="mono">{{ fmtInt(row.governedRows) }}</td>
+                  <td class="mono"><b>{{ fmtInt(row.validRows) }}</b></td>
+                  <td class="mono">{{ fmtInt(row.testRows) }}</td>
+                  <td>
+                    <span :class="['status-badge', row.testRows ? 'warn' : 'good']">
+                      {{ row.testRows ? '治理训练 + Holdout' : '治理训练' }}
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="surface experiment-control" v-reveal="80">
+          <header class="surface-head">
+            <div>
+              <h2>年度滚动实验</h2>
+              <p>默认执行 2020→2021 … 2025→2026。</p>
+            </div>
+            <span class="status-badge warn">严格按时间切分</span>
+          </header>
+          <div class="form-grid temporal-form-grid">
+            <label class="field">
+              <span>开始训练年份</span>
+              <input v-model.number="startYear" class="input" type="number" min="2000" max="2099" />
+            </label>
+            <label class="field">
+              <span>最终验证年份</span>
+              <input v-model.number="endYear" class="input" type="number" min="2001" max="2100" />
+            </label>
+            <label class="field">
+              <span>每年预测 Top-K</span>
+              <input v-model.number="topK" class="input" type="number" min="5" max="200" />
+            </label>
+            <label class="field">
+              <span>最低训练支持数</span>
+              <input v-model.number="minSupport" class="input" type="number" min="2" max="100" />
+            </label>
+          </div>
+          <div class="experiment-logic">
+            <div><span>01</span><p><b>训练</b>：仅读取年份 t 的岗位分布。</p></div>
+            <div><span>02</span><p><b>预测</b>：综合新颖度、下半年动量、样本支持与企业覆盖。</p></div>
+            <div><span>03</span><p><b>验证</b>：使用 t+1 真实岗位；2026 只读取 1000 条 holdout。</p></div>
+          </div>
+          <button class="button primary wide-button" type="button" :disabled="backtesting || !overview?.analysisReady" @click="runBacktest">
+            <AppIcon name="play" :size="16" />
+            {{ backtesting ? '正在读取当前快照并回测…' : '更新并运行当前快照回测' }}
+          </button>
+        </article>
+      </section>
+
+      <section class="surface latest-result-surface" v-reveal>
+        <header class="surface-head">
+          <div>
+            <h2>最近一轮回测结果</h2>
+            <p>预测准确率使用 Precision@K；可信度同时考虑命中、概率校准、标题相似度和证据充分度。</p>
+          </div>
+          <span v-if="latestBatch" class="meta-number mono">Batch {{ latestBatch.slice(0, 8) }}</span>
+        </header>
+
+        <div v-if="latestRuns.length" class="backtest-summary">
+          <div class="score-summary temporal-score-summary">
+            <div><strong>{{ pct(latestMean.precision) }}</strong><span>平均预测准确率</span></div>
+            <div><strong>{{ pct(latestMean.f1) }}</strong><span>平均 F1</span></div>
+            <div><strong>{{ pct(latestMean.trust) }}</strong><span>平均可信度</span></div>
+          </div>
+
+          <div class="run-timeline">
+            <button
+              v-for="(run, index) in latestRuns"
+              :key="run.run_id"
+              type="button"
+              class="run-window"
+              :class="{ active: selectedRun?.run_id === run.run_id }"
+              @click="openRun(run.run_id)"
+              v-reveal="index * 55"
+            >
+              <div class="run-years">
+                <span>{{ run.train_year }}</span>
+                <AppIcon name="arrow" :size="15" />
+                <b>{{ run.test_year }}</b>
+              </div>
+              <div class="run-score"><strong>{{ pct(run.precision_score) }}</strong><span>准确率</span></div>
+              <ProgressBar :value="Number(run.precision_score || 0) * 100" tone="mint" />
+              <div class="run-foot">
+                <span>命中 {{ run.matched_count }}/{{ run.prediction_count }}</span>
+                <span>可信 {{ pct(run.trust_score) }}</span>
+              </div>
+              <small>{{ scopeLabel(run.test_scope) }}</small>
+            </button>
+          </div>
+        </div>
+
+        <EmptyState
+          v-else
+          title="还没有年度回测结果"
+          description="先锁定 2026 年 1000 条测试集，再运行 2020→2026 的年度滚动实验。"
+        />
+      </section>
+
+      <section v-if="selectedRun" class="surface candidate-detail-surface" v-reveal>
+        <header class="surface-head">
+          <div>
+            <h2>{{ selectedRun.train_year }} → {{ selectedRun.test_year }} 预测明细</h2>
+            <p>{{ scopeLabel(selectedRun.test_scope) }} · 点击其他年度窗口可切换。</p>
+          </div>
+          <div class="detail-head-stats">
+            <span>Precision <b>{{ pct(selectedRun.precision_score) }}</b></span>
+            <span>F1 <b>{{ pct(selectedRun.f1_score) }}</b></span>
+            <span>Trust <b>{{ pct(selectedRun.trust_score) }}</b></span>
+          </div>
+        </header>
+
+        <div v-if="detailLoading" class="detail-loading">正在读取预测证据…</div>
+        <div v-else class="table-wrap">
+          <table class="data-table forecast-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>预测新岗位 / 萌芽岗位</th>
+                <th>训练样本</th>
+                <th>上年样本</th>
+                <th>新颖度</th>
+                <th>增长动量</th>
+                <th>预测分</th>
+                <th>可信度</th>
+                <th>下一年真实匹配</th>
+                <th>相似度</th>
+                <th>结果</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in selectedCandidates" :key="item.rank_no">
+                <td class="mono">{{ item.rank_no }}</td>
+                <td><b>{{ item.predicted_title }}</b><small class="block">{{ item.normalized_title }}</small></td>
+                <td class="mono">{{ fmtInt(item.train_count) }}</td>
+                <td class="mono">{{ fmtInt(item.previous_count) }}</td>
+                <td>{{ pct(item.novelty_score) }}</td>
+                <td>{{ pct(item.momentum_score) }}</td>
+                <td><b>{{ pct(item.forecast_score) }}</b></td>
+                <td>{{ pct(item.confidence) }}</td>
+                <td>
+                  <span v-if="item.actual_title">{{ item.actual_title }}</span>
+                  <span v-else class="muted">未匹配</span>
+                  <small v-if="item.actual_count" class="block">估算/实际支持 {{ Math.round(Number(item.actual_count)) }}</small>
+                </td>
+                <td>{{ pct(item.similarity) }}</td>
+                <td>
+                  <span :class="['status-badge', Number(item.hit_flag) === 1 ? 'good' : 'risk']">
+                    {{ Number(item.hit_flag) === 1 ? '命中' : '未命中' }}
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="two-column-grid temporal-method-grid">
+        <article class="surface" v-reveal>
+          <header class="surface-head"><div><h2>为什么这样划分</h2><p>解决“测试集污染训练集”和“未来数据泄漏”问题。</p></div></header>
+          <div class="method-list">
+            <div><span>TRAIN</span><p><b>训练池：</b>除 2026 固定 1000 条外，其他原始数据一条不丢。</p></div>
+            <div><span>ROLL</span><p><b>历史回测：</b>2020 只预测 2021；2021 只预测 2022，以此类推。</p></div>
+            <div><span>TEST</span><p><b>最终测试：</b>2025 的模型只能在固定的 2026 年 1000 条上计算最终指标。</p></div>
+          </div>
+        </article>
+        <article class="surface" v-reveal="80">
+          <header class="surface-head"><div><h2>指标解释</h2><p>答辩时可以直接使用的可解释口径。</p></div></header>
+          <div class="method-list">
+            <div><span>P@K</span><p><b>预测准确率：</b>Top-K 候选中有多少在下一年真实出现并达到增长条件。</p></div>
+            <div><span>F1</span><p><b>综合效果：</b>同时考虑预测精确性与对真实萌芽岗位的覆盖。</p></div>
+            <div><span>TRUST</span><p><b>可信度：</b>融合真实命中、置信度校准、标题相似度和训练证据充分度。</p></div>
+          </div>
+        </article>
+      </section>
+    </template>
+  </div>
+</template>

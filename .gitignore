@@ -1,0 +1,9 @@
+.idea/
+*.iml
+backend/target/
+frontend-old/node_modules/
+frontend-old/dist/
+.env
+uploads/
+*.log
+.DS_Store

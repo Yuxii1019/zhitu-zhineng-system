@@ -1,0 +1,1 @@
+<script setup lang="ts">defineProps<{title:string;subtitle?:string}>()</script><template><div class="panel"><div class="panel-head"><div><h3>{{title}}</h3><small v-if="subtitle">{{subtitle}}</small></div><slot name="action"/></div><div class="panel-body"><slot/></div></div></template>

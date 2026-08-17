@@ -1,0 +1,1 @@
+<script setup lang="ts">import {Inbox} from 'lucide-vue-next';defineProps<{title?:string;description?:string}>()</script><template><div class="empty"><div><Inbox :size="38"/><div class="table-title">{{title||'暂无数据'}}</div><p>{{description||'运行相应智能体后，结果将出现在这里。'}}</p><slot/></div></div></template>

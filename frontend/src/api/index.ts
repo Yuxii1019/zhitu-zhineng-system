@@ -83,9 +83,13 @@ export const api = {
   // 百万历史岗位：训练/测试划分 + 年度滚动预测验证
   temporalOverview: () => http.get('/temporal/overview', { timeout: 120000 }),
   temporalYears: () => http.get('/temporal/years', { timeout: 120000 }),
-  prepareTemporalHoldout: (reset = false) => http.post(
+  prepareTemporalHoldout: (
+    reset = false,
+    year = new Date().getFullYear(),
+    size = 1000
+  ) => http.post(
     '/temporal/holdout/prepare',
-    { year: 2026, size: 1000, seed: 'zhitu-2026-v1', reset },
+    { year, size, seed: `zhitu-${year}-v1`, reset },
     { timeout: 120000 }
   ),
   temporalHoldoutSample: (limit = 20) => http.get('/temporal/holdout/sample', {
@@ -94,7 +98,7 @@ export const api = {
   }),
   runTemporalBacktest: (
     startYear = 2020,
-    endYear = 2026,
+    endYear = new Date().getFullYear(),
     topK = 30,
     minSupport = 3
   ) => http.post(
@@ -150,7 +154,11 @@ export const api = {
     { action, reviewer: '竞赛管理员', comment, patch }
   ),
 
-  chat: (message: string, sessionId = 'demo') => http.post('/agent/chat', { message, sessionId }),
+  chat: (message: string, sessionId = 'demo') => http.post(
+    '/agent/chat',
+    { message, sessionId },
+    { timeout: 120000 }
+  ),
   agentStatus: () => http.get('/agent/status'),
   runs: () => http.get('/agent/runs')
 }

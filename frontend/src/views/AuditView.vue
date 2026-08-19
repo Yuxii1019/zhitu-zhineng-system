@@ -14,8 +14,8 @@ const shown = computed(() => tab.value === 'pending' ? pending.value : history.v
 
 async function load() {
   const [pendingRows, historyRows] = await Promise.all([api.pending(), api.auditHistory()])
-  pending.value = pendingRows as any[]
-  history.value = historyRows as any[]
+  pending.value = pendingRows as unknown as any[]
+  history.value = historyRows as unknown as any[]
 }
 
 async function decide(item: any, action: string) {

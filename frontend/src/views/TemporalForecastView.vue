@@ -1,11 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from '@/api'
 import PageHeader from '@/components/PageHeader.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import ProgressBar from '@/components/ProgressBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
+
+const props = withDefaults(defineProps<{
+  embedded?: boolean
+  discoveryTargetYear?: number | null
+}>(), {
+  embedded: false,
+  discoveryTargetYear: null
+})
+
+const currentYear = new Date().getFullYear()
 
 const overview = ref<any>(null)
 const runs = ref<any[]>([])
@@ -18,16 +28,31 @@ const detailLoading = ref(false)
 const error = ref('')
 
 const startYear = ref(2020)
-const endYear = ref(2026)
+const endYear = ref(currentYear)
 const topK = ref(30)
 const minSupport = ref(3)
+const experimentInitialized = ref(false)
 
 const yearRows = computed(() => overview.value?.yearStats || [])
-const latestBatch = computed(() => runs.value[0]?.batch_id || '')
+const configuredHoldoutYear = computed(() => Number(overview.value?.holdoutYear || currentYear))
+const validationYear = computed(() => Number(props.discoveryTargetYear || configuredHoldoutYear.value))
+const holdoutTarget = computed(() => Number(overview.value?.holdoutTarget || 1000))
+const usesFixedHoldout = computed(() => validationYear.value === configuredHoldoutYear.value)
+const selectedYearStat = computed(() => yearRows.value.find((item: any) => Number(item.year) === validationYear.value) || null)
+const validationRows = computed(() => usesFixedHoldout.value
+  ? Number(overview.value?.holdoutRows || 0)
+  : Number(selectedYearStat.value?.totalRows || selectedYearStat.value?.validRows || 0))
+const validationRelation = computed(() => {
+  if (validationRows.value <= 0) return `${validationYear.value} 年尚无可用真实 JD，预测结果会保留，待该年度数据进入治理层后再验证。`
+  return `上方预测 ${validationYear.value} 年候选，下方立即使用 ${validationYear.value} 年真实 JD 验证；切换年份时，验证窗口与结果明细同步切换。`
+})
+const latestBatch = computed(() => runs.value.find(item =>
+  Number(item.test_year) === validationYear.value
+)?.batch_id || runs.value[0]?.batch_id || '')
 const latestRuns = computed(() => {
   if (!latestBatch.value) return []
   return runs.value
-    .filter(item => item.batch_id === latestBatch.value)
+    .filter(item => item.batch_id === latestBatch.value && Number(item.test_year) <= validationYear.value)
     .sort((a, b) => Number(a.train_year) - Number(b.train_year))
 })
 const latestMean = computed(() => {
@@ -48,10 +73,30 @@ function pct(value: unknown) {
   return `${Math.round(Number(value || 0) * 100)}%`
 }
 
-function scopeLabel(value: string) {
-  if (value === 'HOLDOUT_1000') return '2026 固定 1000 条测试集'
+function scopeLabel(value: string, testYear = validationYear.value) {
+  if (value === 'HOLDOUT_1000') return `${testYear} 固定 ${fmtInt(holdoutTarget.value)} 条测试集`
   if (value === 'GOVERNED_SNAPSHOT') return '当前治理快照验证'
   return '完整下一年度验证' 
+}
+
+function syncExperimentRange(year: number) {
+  if (!Number.isFinite(year)) return
+  const availableYears = yearRows.value
+    .map((item: any) => Number(item.year))
+    .filter((itemYear: number) => Number.isFinite(itemYear) && itemYear < year)
+  endYear.value = year
+  if (availableYears.length) startYear.value = Math.max(Math.min(...availableYears), year - 6)
+  else startYear.value = year - 1
+}
+
+async function selectValidationRun(runRows = runs.value) {
+  const matchedRun = runRows.find((item: any) => Number(item.test_year) === validationYear.value)
+  if (matchedRun) {
+    if (selectedRun.value?.run_id !== matchedRun.run_id) await openRun(matchedRun.run_id)
+    return
+  }
+  selectedRun.value = null
+  selectedCandidates.value = []
 }
 
 async function loadAll() {
@@ -62,8 +107,15 @@ async function loadAll() {
       api.temporalOverview(),
       api.temporalRuns(80)
     ])
-    overview.value = overviewData
-    runs.value = runData as unknown as any[]
+    const overviewResult: any = overviewData
+    const runRows = runData as unknown as any[]
+    overview.value = overviewResult
+    runs.value = runRows
+    if (!experimentInitialized.value) {
+      syncExperimentRange(validationYear.value)
+      experimentInitialized.value = true
+    }
+    await selectValidationRun(runRows)
   } catch (err: any) {
     error.value = err.message
   } finally {
@@ -72,11 +124,12 @@ async function loadAll() {
 }
 
 async function prepareHoldout(reset = false) {
+  if (!usesFixedHoldout.value) return
   preparing.value = true
   error.value = ''
   try {
-    const result: any = await api.prepareTemporalHoldout(reset)
-    ElMessage.success(`已锁定 ${result.holdoutRows} 条 2026 测试数据`)
+    const result: any = await api.prepareTemporalHoldout(reset, validationYear.value, holdoutTarget.value)
+    ElMessage.success(`已锁定 ${result.holdoutRows} 条 ${validationYear.value} 年测试数据`)
     await loadAll()
   } catch (err: any) {
     error.value = err.message
@@ -102,9 +155,6 @@ async function runBacktest() {
     )
     ElMessage.success(`完成 ${result.runs?.length || 0} 个年度窗口回测`)
     await loadAll()
-    if (result.runs?.length) {
-      await openRun(result.runs[result.runs.length - 1].runId)
-    }
   } catch (err: any) {
     error.value = err.message
     ElMessage.error(err.message)
@@ -127,11 +177,18 @@ async function openRun(runId: string) {
 }
 
 onMounted(loadAll)
+
+watch(() => props.discoveryTargetYear, async (year) => {
+  if (!year) return
+  syncExperimentRange(Number(year))
+  await selectValidationRun()
+})
 </script>
 
 <template>
   <div>
     <PageHeader
+      v-if="!props.embedded"
       eyebrow="年度时序实验"
       title="新岗位预测与历史回测"
       description="V10 支持阶段性快照回测：每完成至少 100 条 JD 治理后即可刷新并运行。实验只读取当前已经治理完成的可信记录，用 t 年岗位预测 t+1 年萌芽岗位；全量治理完成后再运行一次作为最终比赛结果。"
@@ -140,9 +197,26 @@ onMounted(loadAll)
         <AppIcon name="refresh" :size="16" />刷新
       </button>
       <button class="button primary" type="button" :disabled="preparing" @click="prepareHoldout(false)">
-        <AppIcon name="target" :size="16" />{{ preparing ? '正在锁定' : '锁定 2026 测试集' }}
+        <AppIcon name="target" :size="16" />{{ preparing ? '正在锁定' : `锁定 ${validationYear} 测试集` }}
       </button>
     </PageHeader>
+
+    <div v-else class="embedded-validation-head" aria-labelledby="validation-stage-title">
+      <div>
+        <span class="eyebrow">目标年度真实验证</span>
+        <h2 id="validation-stage-title">验证 {{ validationYear }} 年探新岗位的正确性</h2>
+        <p>{{ validationRelation }}</p>
+      </div>
+      <div class="embedded-validation-actions">
+        <button class="button secondary" type="button" @click="loadAll">
+          <AppIcon name="refresh" :size="16" />刷新验证数据
+        </button>
+        <button v-if="usesFixedHoldout" class="button primary" type="button" :disabled="preparing" @click="prepareHoldout(false)">
+          <AppIcon name="target" :size="16" />{{ preparing ? '正在锁定' : `锁定 ${validationYear} 测试集` }}
+        </button>
+        <span v-else class="status-badge good">使用 {{ validationYear }} 年真实 JD</span>
+      </div>
+    </div>
 
     <div v-if="error" class="inline-alert error">
       <b>年度实验暂不可用</b>
@@ -154,7 +228,7 @@ onMounted(loadAll)
       class="inline-alert warn"
     >
       <b>当前快照尚不足 100 条</b>
-      <span>当前已治理 {{ fmtInt(overview.governedRows) }} 条，其中 {{ fmtInt(overview.validGovernedRows) }} 条通过质量门控。至少治理 {{ fmtInt(overview.analysisMinGovernedRows || 100) }} 条后即可运行阶段性回测。</span>
+          <span>当前已治理 {{ fmtInt(overview.governedRows) }} 条，其中 {{ fmtInt(overview.validGovernedRows) }} 条通过质量门控。至少治理 {{ fmtInt(overview.analysisMinGovernedRows || 100) }} 条后即可运行阶段性回测。</span>
     </div>
 
     <div
@@ -182,9 +256,10 @@ onMounted(loadAll)
           <p>分子为真正进入年度模型的有效训练 JD</p>
         </article>
         <article class="metric-card tone-cream" v-reveal="90">
-          <span class="metric-label">2026 最终测试集</span>
-          <strong class="metric-value">{{ fmtInt(overview.holdoutRows) }} / 1,000</strong>
-          <p>{{ overview.holdoutReady ? '已固定，重复运行不会变化' : '尚未完成固定抽样' }}</p>
+          <span class="metric-label">{{ validationYear }} 验证数据</span>
+          <strong class="metric-value">{{ fmtInt(validationRows) }}<template v-if="usesFixedHoldout"> / {{ fmtInt(holdoutTarget) }}</template></strong>
+          <p v-if="usesFixedHoldout">{{ overview.holdoutReady ? '固定测试集，重复运行不会变化' : '尚未完成固定抽样' }}</p>
+          <p v-else>使用该年度真实岗位数据跟踪预测命中情况</p>
         </article>
         <article class="metric-card" v-reveal="135">
           <span class="metric-label">发布日期索引</span>
@@ -216,7 +291,7 @@ onMounted(loadAll)
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="row in yearRows" :key="row.year">
+                <tr v-for="row in yearRows" :key="row.year" :class="{ 'selected-validation-year': Number(row.year) === validationYear }">
                   <td><b>{{ row.year }}</b></td>
                   <td class="mono">{{ fmtInt(row.totalRows) }}</td>
                   <td class="mono">{{ fmtInt(row.rawTrainRows) }}</td>
@@ -225,7 +300,7 @@ onMounted(loadAll)
                   <td class="mono">{{ fmtInt(row.testRows) }}</td>
                   <td>
                     <span :class="['status-badge', row.testRows ? 'warn' : 'good']">
-                      {{ row.testRows ? '治理训练 + Holdout' : '治理训练' }}
+                      {{ Number(row.year) === validationYear ? '当前验证年' : row.testRows ? '治理训练 + Holdout' : '治理训练' }}
                     </span>
                   </td>
                 </tr>
@@ -238,7 +313,7 @@ onMounted(loadAll)
           <header class="surface-head">
             <div>
               <h2>年度滚动实验</h2>
-              <p>默认执行 2020→2021 … 2025→2026。</p>
+              <p>默认滚动至 {{ validationYear - 1 }}→{{ validationYear }}，每个窗口只用下一年真实数据验证。</p>
             </div>
             <span class="status-badge warn">严格按时间切分</span>
           </header>
@@ -248,8 +323,8 @@ onMounted(loadAll)
               <input v-model.number="startYear" class="input" type="number" min="2000" max="2099" />
             </label>
             <label class="field">
-              <span>最终验证年份</span>
-              <input v-model.number="endYear" class="input" type="number" min="2001" max="2100" />
+              <span>跟随探新年份</span>
+              <input :value="validationYear" class="input" type="number" readonly />
             </label>
             <label class="field">
               <span>每年预测 Top-K</span>
@@ -263,7 +338,7 @@ onMounted(loadAll)
           <div class="experiment-logic">
             <div><span>01</span><p><b>训练</b>：仅读取年份 t 的岗位分布。</p></div>
             <div><span>02</span><p><b>预测</b>：综合新颖度、下半年动量、样本支持与企业覆盖。</p></div>
-            <div><span>03</span><p><b>验证</b>：使用 t+1 真实岗位；2026 只读取 1000 条 holdout。</p></div>
+            <div><span>03</span><p><b>验证</b>：使用 {{ validationYear }} 年真实岗位{{ usesFixedHoldout ? `，并严格限定在固定的 ${fmtInt(holdoutTarget)} 条 holdout` : '，跟踪候选的真实出现与增长变化' }}。</p></div>
           </div>
           <button class="button primary wide-button" type="button" :disabled="backtesting || !overview?.analysisReady" @click="runBacktest">
             <AppIcon name="play" :size="16" />
@@ -309,7 +384,7 @@ onMounted(loadAll)
                 <span>命中 {{ run.matched_count }}/{{ run.prediction_count }}</span>
                 <span>可信 {{ pct(run.trust_score) }}</span>
               </div>
-              <small>{{ scopeLabel(run.test_scope) }}</small>
+              <small>{{ scopeLabel(run.test_scope, Number(run.test_year)) }}</small>
             </button>
           </div>
         </div>
@@ -317,7 +392,7 @@ onMounted(loadAll)
         <EmptyState
           v-else
           title="还没有年度回测结果"
-          description="先锁定 2026 年 1000 条测试集，再运行 2020→2026 的年度滚动实验。"
+          :description="usesFixedHoldout ? `先锁定 ${validationYear} 年 ${fmtInt(holdoutTarget)} 条测试集，再运行截至该年的滚动实验。` : `运行截至 ${validationYear} 年的年度滚动实验，即可验证该年探新结果并跟踪历年变化。`"
         />
       </section>
 
@@ -325,7 +400,7 @@ onMounted(loadAll)
         <header class="surface-head">
           <div>
             <h2>{{ selectedRun.train_year }} → {{ selectedRun.test_year }} 预测明细</h2>
-            <p>{{ scopeLabel(selectedRun.test_scope) }} · 点击其他年度窗口可切换。</p>
+            <p>{{ scopeLabel(selectedRun.test_scope, Number(selectedRun.test_year)) }} · 点击其他年度窗口可切换并跟踪变化。</p>
           </div>
           <div class="detail-head-stats">
             <span>Precision <b>{{ pct(selectedRun.precision_score) }}</b></span>
@@ -383,9 +458,9 @@ onMounted(loadAll)
         <article class="surface" v-reveal>
           <header class="surface-head"><div><h2>为什么这样划分</h2><p>解决“测试集污染训练集”和“未来数据泄漏”问题。</p></div></header>
           <div class="method-list">
-            <div><span>TRAIN</span><p><b>训练池：</b>除 2026 固定 1000 条外，其他原始数据一条不丢。</p></div>
+            <div><span>TRAIN</span><p><b>训练池：</b>预测 {{ validationYear }} 年时只读取 {{ validationYear - 1 }} 年及以前的数据。</p></div>
             <div><span>ROLL</span><p><b>历史回测：</b>2020 只预测 2021；2021 只预测 2022，以此类推。</p></div>
-            <div><span>TEST</span><p><b>最终测试：</b>2025 的模型只能在固定的 2026 年 1000 条上计算最终指标。</p></div>
+            <div><span>TEST</span><p><b>年度验证：</b>{{ validationYear - 1 }} 年模型只能使用 {{ validationYear }} 年真实数据计算指标{{ usesFixedHoldout ? `，范围固定为 ${fmtInt(holdoutTarget)} 条 holdout` : '' }}。</p></div>
           </div>
         </article>
         <article class="surface" v-reveal="80">

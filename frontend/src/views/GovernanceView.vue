@@ -29,7 +29,7 @@ async function load() {
       api.rawGovernanceSamples(200)
     ])
     overview.value = overviewData
-    governed.value = rows as any[]
+    governed.value = rows as unknown as any[]
   } catch (err: any) {
     error.value = err.message
   } finally {

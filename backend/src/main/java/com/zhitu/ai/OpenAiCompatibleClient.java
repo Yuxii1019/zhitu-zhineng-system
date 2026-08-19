@@ -35,7 +35,7 @@ public class OpenAiCompatibleClient implements AiClient {
             @Value("${app.ai.enabled:true}") boolean configuredEnabled,
             @Value("${app.ai.connect-timeout-ms:5000}") int connectTimeoutMs,
             @Value("${app.ai.read-timeout-ms:60000}") int readTimeoutMs,
-            @Value("${app.ai.max-tokens:1200}") int maxTokens
+            @Value("${app.ai.max-tokens:5000}") int maxTokens
     ) {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Math.max(1000, connectTimeoutMs));

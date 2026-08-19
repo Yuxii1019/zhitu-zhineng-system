@@ -2,6 +2,7 @@
 import { nextTick, onMounted, ref } from 'vue'
 import { api } from '@/api'
 import AppIcon from '@/components/AppIcon.vue'
+import RichAnswer from '@/components/RichAnswer.vue'
 
 const input = ref('')
 const busy = ref(false)
@@ -128,7 +129,10 @@ onMounted(async () => {
             <div class="message-avatar"><AppIcon :name="message.role === 'user' ? 'user' : 'brain'" :size="17" /></div>
             <div class="message-body">
               <div class="message-meta">{{ message.role === 'user' ? '你' : '职途智配' }}</div>
-              <div class="bubble">{{ message.text }}</div>
+              <div class="bubble" :class="{ 'rich-bubble': message.role === 'assistant' }">
+                <RichAnswer v-if="message.role === 'assistant'" :content="message.text" />
+                <span v-else>{{ message.text }}</span>
+              </div>
               <div v-if="message.agents?.length" class="message-tags">
                 <span v-for="agent in message.agents" :key="agent" class="tag">{{ agent }}</span>
                 <span v-if="message.confidence" class="tag green">可信度 {{ Math.round(message.confidence * 100) }}%</span>

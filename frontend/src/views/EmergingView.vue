@@ -7,6 +7,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import TrustBadge from '@/components/TrustBadge.vue'
 import ProgressBar from '@/components/ProgressBar.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import TemporalForecastView from '@/views/TemporalForecastView.vue'
 
 const candidates = ref<any[]>([])
 const yearOptions = ref<any[]>([])
@@ -15,14 +16,15 @@ const loading = ref(false)
 const loadingYears = ref(false)
 
 const trainingYear = computed(() => targetYear.value ? targetYear.value - 1 : null)
+const visibleCandidates = computed(() => candidates.value.filter(item => isPlausibleRoleName(displayRoleName(item.candidate_name))))
 const avgConfidence = computed(() => {
-  if (!candidates.value.length) return 0
+  if (!visibleCandidates.value.length) return 0
   return Math.round(
-    candidates.value.reduce((sum, item) => sum + Number(item.confidence || 0), 0)
-      / candidates.value.length * 100
+    visibleCandidates.value.reduce((sum, item) => sum + Number(item.confidence || 0), 0)
+      / visibleCandidates.value.length * 100
   )
 })
-const totalSamples = computed(() => candidates.value.reduce((sum, item) => sum + Number(item.sample_size || 0), 0))
+const totalSamples = computed(() => visibleCandidates.value.reduce((sum, item) => sum + Number(item.sample_size || 0), 0))
 
 function parseList(raw: unknown): string[] {
   if (Array.isArray(raw)) return raw.map(item => String(item).trim()).filter(Boolean)
@@ -41,10 +43,59 @@ function parseList(raw: unknown): string[] {
     .filter(Boolean)
 }
 
+function displayRoleName(raw: unknown): string {
+  let value = String(raw ?? '').normalize('NFKC')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[（(【\[].{0,30}?[）)】\]]/g, ' ')
+    .replace(/急聘|诚聘|高薪|招聘|直招|五险一金|六险一金|七险一金|双休|大小周|包吃住|包食宿|入职|无实习|不限经验|可居家|居家办公|接受应届生|年终奖/gi, ' ')
+    .replace(/(?:月薪|年薪|薪资)?\s*\d+(?:\.\d+)?\s*[kKwW千万元]*\s*[-—~至]\s*\d+(?:\.\d+)?\s*[kKwW千万元]*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const specialization = value.match(/^(.{2,24}?(?:工程师|架构师|经理|专家|顾问|设计师|分析师|科学家))\s*[-—_]\s*([\u4e00-\u9fa5A-Za-z0-9]{2,12})$/)
+  if (specialization) value = `${specialization[1]}（${specialization[2]}方向）`
+  return value.replace(/^[,，、;；|丨/\\:：·•\s-]+|[,，、;；|丨/\\:：·•\s-]+$/g, '').trim()
+}
+
+function isPlausibleRoleName(value: string): boolean {
+  if (value.length < 2 || value.length > 36) return false
+  if (/^(?:居家)?(?:客服|电销|审核|标注员|销售|文员|普工|操作工|业务员)(?:专员|人员|岗位)?$/.test(value)) return false
+  const parts = value.split(/[,，、/|丨]+/).filter(Boolean)
+  const roleParts = parts.filter(part => /(工程师|架构师|经理|专家|顾问|设计师|分析师|科学家|开发|运维|运营|产品|客服|电销|审核|标注员|销售|文员|普工|操作工|业务员)/.test(part)).length
+  return !(parts.length > 1 && roleParts > 1)
+}
+
+function cleanResponsibility(raw: unknown): string {
+  let value = String(raw ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim()
+  for (let index = 0; index < 5; index += 1) {
+    const previous = value
+    value = value
+      .replace(/^[\s,，、;；]*(?:第?[0-9一二三四五六七八九十]+(?:[、.．)）:：-]|\s+))+\s*/, '')
+    .replace(/^(?:(?:岗位|工作|职位|核心|主要)?职责|职责描述|职位描述|工作内容|核心工作(?:包括)?)\s*[:：]\s*/, '')
+      .trim()
+    if (value === previous) break
+  }
+  return value.replace(/^[◆●•·*\-,，、;；:：\s]+/, '').trim()
+}
+
+function responsibilityItems(raw: unknown): string[] {
+  return [...new Set(parseList(raw)
+    .map(cleanResponsibility)
+    .filter(item => item.length >= 8)
+    .filter(item => !/^(任职要求|岗位要求|任职资格|职位要求|要求|需|须|应聘|具备|持有|年龄|学历|本科|大专|硕士|经验|福利|薪资|待遇|身体|职业健康|无色盲|无色弱)/.test(item))
+    .filter(item => !/(证书|作业证|体检|色盲|色弱|薪资|福利|五险|六险|七险|学历|经验要求|任职资格)/.test(item)))]
+}
+
+function displayDefinition(candidate: any): string {
+  const roleName = displayRoleName(candidate.candidate_name)
+  const responsibility = responsibilityItems(candidate.responsibilities)[0] || '完成岗位核心方案设计、实施与持续优化'
+  const scenario = parseList(candidate.scenarios)[0] || '相关产业数字化与工程应用场景'
+  return `基于 ${candidate.training_year} 年治理 JD 的增长信号、后半年动量和多源证据，预测 ${candidate.target_year} 年高潜岗位“${roleName}”。主要面向${scenario}，核心工作聚焦于${responsibility}。`
+}
+
 async function loadYears() {
   loadingYears.value = true
   try {
-    yearOptions.value = await api.emergingYears() as any[]
+    yearOptions.value = await api.emergingYears() as unknown as any[]
     if (!targetYear.value && yearOptions.value.length) {
       targetYear.value = Number(yearOptions.value[0].targetYear)
     }
@@ -61,7 +112,7 @@ async function load() {
     return
   }
   try {
-    candidates.value = await api.candidates(targetYear.value) as any[]
+    candidates.value = await api.candidates(targetYear.value) as unknown as any[]
   } catch (err: any) {
     candidates.value = []
     ElMessage.error(err.message)
@@ -98,12 +149,9 @@ onMounted(async () => {
   <div>
     <PageHeader
       eyebrow="岗位探新 · 年度动态预测"
-      title="新岗位发现与完整定义"
-      description="选择目标年份后，系统严格只读取目标年份前一年的治理 JD 生成高潜候选；目标年份真实 JD 不参与候选排序，只在年度验证模块中用于回测，避免未来数据泄漏。"
+      title="岗位探新与年度验证"
+      description="同一页面完成两阶段闭环：上方只用前一年治理 JD 探取目标年新岗位，下方随所选年份同步切换，并用该目标年真实 JD 回测探新正确性。"
     >
-      <RouterLink to="/forecast" class="button secondary">
-        <AppIcon name="pulse" :size="16" /> 年度回测验证
-      </RouterLink>
       <button class="button secondary" type="button" @click="load">
         <AppIcon name="refresh" :size="16" /> 刷新
       </button>
@@ -135,7 +183,7 @@ onMounted(async () => {
     <section class="metric-row compact three">
       <article class="metric-card tone-mint" v-reveal>
         <span class="metric-label">{{ targetYear || '目标年' }} 候选岗位</span>
-        <strong class="metric-value">{{ candidates.length }}</strong>
+        <strong class="metric-value">{{ visibleCandidates.length }}</strong>
         <p>由 {{ trainingYear || '前一年' }} 年 JD 预测</p>
       </article>
       <article class="metric-card" v-reveal="45">
@@ -157,12 +205,15 @@ onMounted(async () => {
             <h2>{{ targetYear || '目标年度' }} 高潜候选岗位</h2>
             <p>岗位定义包含岗位名称、核心职责、必备技能、加分技能与典型行业应用场景；自动候选需可信审核后正式发布。</p>
           </div>
-          <span class="status-badge warn">{{ trainingYear || 't-1' }} → {{ targetYear || 't' }}</span>
+          <div class="candidate-head-actions">
+            <span class="scroll-hint"><AppIcon name="scroll" :size="14" />列表独立滚动</span>
+            <span class="status-badge warn">{{ trainingYear || 't-1' }} → {{ targetYear || 't' }}</span>
+          </div>
         </header>
 
-        <div v-if="candidates.length" class="candidate-list">
+        <div v-if="visibleCandidates.length" class="candidate-list emerging-candidate-scroll">
           <article
-            v-for="(candidate, index) in candidates"
+            v-for="(candidate, index) in visibleCandidates"
             :key="candidate.id"
             class="candidate-card emerging-rich-card"
             v-reveal="index * 55"
@@ -176,15 +227,18 @@ onMounted(async () => {
 
               <div class="candidate-definition-block role-name-block">
                 <span class="definition-label">岗位名称</span>
-                <h3>{{ candidate.candidate_name }}</h3>
-                <p>{{ candidate.definition }}</p>
+                <h3>{{ displayRoleName(candidate.candidate_name) }}</h3>
+                <p>{{ displayDefinition(candidate) }}</p>
               </div>
 
               <div class="candidate-definition-block">
                 <span class="definition-label">核心职责</span>
-                <ol v-if="parseList(candidate.responsibilities).length" class="responsibility-list">
-                  <li v-for="item in parseList(candidate.responsibilities)" :key="item">{{ item }}</li>
-                </ol>
+                <div v-if="responsibilityItems(candidate.responsibilities).length" class="responsibility-list">
+                  <div v-for="(item, responsibilityIndex) in responsibilityItems(candidate.responsibilities)" :key="item" class="responsibility-item">
+                    <span>{{ String(responsibilityIndex + 1).padStart(2, '0') }}</span>
+                    <p>{{ item }}</p>
+                  </div>
+                </div>
                 <p v-else class="muted">暂无足够职责证据，建议进入可信审核补充。</p>
               </div>
 
@@ -257,5 +311,8 @@ onMounted(async () => {
         </div>
       </aside>
     </section>
+
+    <div id="annual-validation" class="annual-validation-anchor" />
+    <TemporalForecastView v-if="targetYear" embedded :discovery-target-year="targetYear" />
   </div>
 </template>

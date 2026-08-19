@@ -32,8 +32,29 @@ public class EmergingRoleService {
             "(?i)(初级|中级|高级|资深|专家|首席|实习|校招|社招|junior|senior|lead|principal)"
     );
     private static final Pattern BRACKET = Pattern.compile("[（(【\\[].{0,30}?[）)】\\]]");
-    private static final Pattern NOISE = Pattern.compile("(?i)(急聘|诚聘|高薪|招聘|直招|五险一金|双休)");
+    private static final Pattern NOISE = Pattern.compile(
+            "(?i)(急聘|诚聘|高薪|招聘|直招|五险一金|六险一金|七险一金|双休|大小周|" +
+                    "包吃住|包食宿|入职|无实习|不限经验|可居家|居家办公|接受应届生|年终奖)"
+    );
     private static final Pattern SPACE = Pattern.compile("\\s+");
+    private static final Pattern ROLE_WORD = Pattern.compile(
+            "(工程师|架构师|经理|专家|顾问|设计师|分析师|科学家|开发|运维|运营|产品|客服|电销|审核|标注员|销售|文员|普工|操作工|业务员)"
+    );
+    private static final Pattern GENERIC_OR_LOW_VALUE_ROLE = Pattern.compile(
+            "^(?:居家)?(?:客服|电销|审核|标注员|销售|文员|普工|操作工|业务员)(?:专员|人员|岗位)?$"
+    );
+    private static final Pattern TITLE_SPECIALIZATION = Pattern.compile(
+            "^(.{2,24}?(?:工程师|架构师|经理|专家|顾问|设计师|分析师|科学家))\\s*[-—_]\\s*([\\p{IsHan}A-Za-z0-9]{2,12})$"
+    );
+    private static final Pattern LEADING_ENUMERATION = Pattern.compile(
+            "^[\\s,，、;；]*(?:第?[0-9一二三四五六七八九十]+(?:[、.．)）:：-]|\\s+))+\\s*"
+    );
+    private static final Pattern RESPONSIBILITY_LABEL = Pattern.compile(
+            "^(?:(?:岗位|工作|职位|核心|主要)?职责|职责描述|职位描述|工作内容|核心工作(?:包括)?)\\s*[:：]\\s*"
+    );
+    private static final Pattern REQUIREMENT_SENTENCE = Pattern.compile(
+            "^(?:任职要求|岗位要求|任职资格|职位要求|要求|需|须|应聘|具备|持有|年龄|学历|本科|大专|硕士|经验|福利|薪资|待遇|身体|职业健康|无色盲|无色弱).*"
+    );
     private static final Pattern RESPONSIBILITY_WORD = Pattern.compile(
             "(?i).*(负责|参与|设计|开发|研发|构建|搭建|维护|优化|部署|落地|实现|评测|治理|规划|分析|推进|支持).*"
     );
@@ -145,7 +166,8 @@ public class EmergingRoleService {
             List<String> responsibilities = extractResponsibilities(trainingYear, role.variants, role.stack);
             List<String> scenarios = deriveScenarios(trainingYear, role.variants, role.stack);
 
-            String roleName = role.displayTitle;
+            String roleName = cleanRoleTitle(role.displayTitle);
+            if (!isPlausibleRoleTitle(roleName)) continue;
             String definition = buildDefinition(
                     roleName,
                     role.stack,
@@ -238,11 +260,44 @@ public class EmergingRoleService {
 
     public List<Map<String, Object>> candidates(int targetYear) {
         ensureCandidateSchema();
-        return store.list(
+        List<Map<String, Object>> rows = store.list(
                 "SELECT * FROM emerging_candidate WHERE target_year=:targetYear " +
                         "ORDER BY novelty_score DESC,confidence DESC,sample_size DESC",
                 Map.of("targetYear", targetYear)
         );
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map<String, Object> source : rows) {
+            String roleName = cleanRoleTitle(text(source.get("candidate_name")));
+            if (!isPlausibleRoleTitle(roleName)) continue;
+
+            LinkedHashSet<String> responsibilitySet = new LinkedHashSet<>();
+            for (String item : TextUtils.jsonList(text(source.get("responsibilities")))) {
+                String cleaned = cleanupSentence(item);
+                if (isResponsibility(cleaned)) responsibilitySet.add(cleaned);
+            }
+            List<String> responsibilities = new ArrayList<>(responsibilitySet).stream().limit(4).toList();
+            if (responsibilities.size() < 2) {
+                responsibilities = fallbackResponsibilities(inferStack(source));
+            }
+            List<String> scenarios = TextUtils.jsonList(text(source.get("scenarios")));
+            int trainingYear = number(source.get("training_year")).intValue();
+            int rowTargetYear = number(source.get("target_year")).intValue();
+
+            Map<String, Object> row = new LinkedHashMap<>(source);
+            row.put("candidate_name", roleName);
+            row.put("cluster_key", normalizeTitle(roleName));
+            row.put("responsibilities", responsibilities);
+            row.put("definition", buildDefinition(
+                    roleName,
+                    inferStack(source),
+                    responsibilities,
+                    scenarios,
+                    trainingYear,
+                    rowTargetYear
+            ));
+            result.add(row);
+        }
+        return result;
     }
 
     public List<Map<String, Object>> candidates() {
@@ -295,7 +350,9 @@ public class EmergingRoleService {
         Map<String, RoleAggregate> result = new LinkedHashMap<>();
         for (Map<String, Object> row : raw.list(sql, year)) {
             String title = text(row.get("title_standard"));
-            String normalized = normalizeTitle(title);
+            String displayTitle = cleanRoleTitle(title);
+            if (!isPlausibleRoleTitle(displayTitle)) continue;
+            String normalized = normalizeTitle(displayTitle);
             if (normalized.length() < 2) continue;
 
             long samples = number(row.get("sample_count")).longValue();
@@ -308,7 +365,7 @@ public class EmergingRoleService {
 
             RoleAggregate next = new RoleAggregate(
                     normalized,
-                    title,
+                    displayTitle,
                     stack.isBlank() ? "新一代信息技术" : stack,
                     samples,
                     h1,
@@ -400,10 +457,12 @@ public class EmergingRoleService {
         Map<String, Integer> counts = new LinkedHashMap<>();
         for (Map<String, Object> row : raw.list(sql, args.toArray())) {
             String description = text(row.get("description_clean"));
-            for (String piece : description.split("[。；;\\n]")) {
+            for (String piece : description.split(
+                    "[。；;\\n]|(?=\\s*(?:[0-9]{1,2}|[一二三四五六七八九十]+)[、.．)）])"
+            )) {
                 String sentence = cleanupSentence(piece);
                 if (sentence.length() < 8 || sentence.length() > 90) continue;
-                if (!RESPONSIBILITY_WORD.matcher(sentence).matches()) continue;
+                if (!isResponsibility(sentence)) continue;
                 counts.merge(sentence, 1, Integer::sum);
             }
         }
@@ -450,11 +509,29 @@ public class EmergingRoleService {
         String responsibility = responsibilities.isEmpty() ? "完成核心技术方案设计与工程落地" : responsibilities.get(0);
         String scenario = scenarios.isEmpty() ? defaultScenario(stack) : scenarios.get(0);
         return "基于 " + trainingYear + " 年治理 JD 的岗位增长、后半年动量和多源证据，预测 " +
-                targetYear + " 年高潜岗位“" + roleName + "”。主要面向" + scenario + "，核心工作包括" + responsibility + "。";
+                targetYear + " 年高潜岗位“" + roleName + "”。主要面向" + scenario +
+                "，核心工作聚焦于" + responsibility + "。";
     }
 
     private List<String> fallbackResponsibilities(String stack) {
         String scenario = defaultScenario(stack);
+        String value = stack == null ? "" : stack;
+        if (value.contains("新能源") || value.contains("风电") || value.contains("电力")) {
+            return List.of(
+                    "执行风电机组及配套设备的日常巡检、维护与故障处理",
+                    "分析设备运行数据并制定预防性维护方案",
+                    "落实检修安全规范并记录设备健康状态",
+                    "结合告警和工单持续优化运维效率"
+            );
+        }
+        if (value.contains("数据库") || value.contains("基础设施")) {
+            return List.of(
+                    "设计数据库架构、部署拓扑与高可用方案",
+                    "负责数据库性能分析、容量规划和故障处置",
+                    "制定备份恢复、数据安全与变更管理规范",
+                    "协同业务团队完成数据库方案落地和持续优化"
+            );
+        }
         return List.of(
                 "分析业务需求并完成" + stack + "技术方案设计",
                 "构建、测试并部署岗位对应的核心技术系统",
@@ -465,6 +542,8 @@ public class EmergingRoleService {
 
     private String defaultScenario(String stack) {
         String value = stack == null ? "" : stack;
+        if (value.contains("新能源") || value.contains("风电") || value.contains("电力")) return "新能源发电、设备巡检与预测性维护";
+        if (value.contains("数据库") || value.contains("基础设施")) return "数据库基础设施、数据平台与高可用系统";
         if (value.contains("大模型")) return "企业知识库、智能客服与智能体业务自动化";
         if (value.contains("大数据")) return "实时数仓、数据治理与经营分析";
         if (value.contains("物联网")) return "工业物联网、边缘感知与智能设备协同";
@@ -474,7 +553,7 @@ public class EmergingRoleService {
     }
 
     private String normalizeTitle(String title) {
-        String value = Normalizer.normalize(title == null ? "" : title, Normalizer.Form.NFKC)
+        String value = Normalizer.normalize(cleanRoleTitle(title), Normalizer.Form.NFKC)
                 .toLowerCase(Locale.ROOT);
         value = BRACKET.matcher(value).replaceAll(" ");
         value = LEVEL.matcher(value).replaceAll(" ");
@@ -483,13 +562,70 @@ public class EmergingRoleService {
         return SPACE.matcher(value).replaceAll(" ").trim();
     }
 
-    private String cleanupSentence(String value) {
+    String cleanRoleTitle(String title) {
+        String value = Normalizer.normalize(title == null ? "" : title, Normalizer.Form.NFKC)
+                .replaceAll("[\\r\\n\\t]+", " ")
+                .replaceAll("(?i)(?:月薪|年薪|薪资)?\\s*\\d+(?:\\.\\d+)?\\s*[kKwW千万元]*\\s*[-—~至]\\s*\\d+(?:\\.\\d+)?\\s*[kKwW千万元]*", " ");
+        value = BRACKET.matcher(value).replaceAll(" ");
+        value = NOISE.matcher(value).replaceAll(" ");
+        value = SPACE.matcher(value).replaceAll(" ").trim();
+
+        var specialization = TITLE_SPECIALIZATION.matcher(value);
+        if (specialization.matches()) {
+            value = specialization.group(1).trim() + "（" + specialization.group(2).trim() + "方向）";
+        }
+        return value
+                .replaceAll("^[,，、;；|丨/\\\\:：·•\\s-]+", "")
+                .replaceAll("[,，、;；|丨/\\\\:：·•\\s-]+$", "")
+                .trim();
+    }
+
+    boolean isPlausibleRoleTitle(String title) {
+        String value = cleanRoleTitle(title);
+        if (value.length() < 2 || value.length() > 36) return false;
+        if (GENERIC_OR_LOW_VALUE_ROLE.matcher(value).matches()) return false;
+        String[] parts = value.split("[,，、/|丨]+", -1);
+        int roleParts = 0;
+        for (String part : parts) {
+            if (ROLE_WORD.matcher(part).find()) roleParts++;
+        }
+        if (parts.length > 1 && roleParts > 1) return false;
+        return value.matches(".*[\\p{IsHan}A-Za-z].*") && ROLE_WORD.matcher(value).find();
+    }
+
+    String cleanupSentence(String value) {
         if (value == null) return "";
-        String result = value.replaceAll("^[0-9一二三四五六七八九十]+[、.．)）\\-—\\s]*", "")
+        String result = Normalizer.normalize(value, Normalizer.Form.NFKC)
                 .replaceAll("^[◆●•·\\-*]+", "")
                 .replaceAll("\\s+", " ")
                 .trim();
+        for (int index = 0; index < 5; index++) {
+            String previous = result;
+            result = LEADING_ENUMERATION.matcher(result).replaceFirst("").trim();
+            result = RESPONSIBILITY_LABEL.matcher(result).replaceFirst("").trim();
+            if (result.equals(previous)) break;
+        }
+        result = result.replaceAll("^[,，、;；:：\\s]+", "").trim();
         return result.length() > 90 ? result.substring(0, 90) : result;
+    }
+
+    boolean isResponsibility(String sentence) {
+        if (sentence == null || sentence.isBlank()) return false;
+        String value = cleanupSentence(sentence);
+        if (value.length() < 8 || REQUIREMENT_SENTENCE.matcher(value).matches()) return false;
+        if (value.matches(".*(具备|证书|作业证|体检|色盲|色弱|薪资|福利|五险|六险|七险|学历|经验要求|任职资格).*")) {
+            return false;
+        }
+        return RESPONSIBILITY_WORD.matcher(value).matches();
+    }
+
+    private String inferStack(Map<String, Object> candidate) {
+        String value = text(candidate.get("candidate_name")) + " " + text(candidate.get("cluster_key"));
+        if (value.matches(".*(风电|新能源|电力|光伏).*")) return "新能源与工业运维";
+        if (value.matches(".*(数据库|DBA|基础设施|数据平台).*")) return "数据库与基础设施";
+        if (value.matches(".*(大模型|智能体|RAG|算法|人工智能).*")) return "大模型应用";
+        if (value.matches(".*(Java|后端|微服务).*")) return "后端开发";
+        return "新一代信息技术";
     }
 
     private Map<String, Object> params(Object... values) {

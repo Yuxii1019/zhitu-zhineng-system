@@ -105,6 +105,9 @@ withDefaults(defineProps<{ name: string; size?: number }>(), { size: 18 })
     <template v-else-if="name === 'chevron'">
       <path d="m9 6 6 6-6 6"/>
     </template>
+    <template v-else-if="name === 'scroll'">
+      <path d="M12 4v16M8.5 7.5 12 4l3.5 3.5M8.5 16.5 12 20l3.5-3.5"/>
+    </template>
     <template v-else>
       <circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>
     </template>

@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
+import FloatingAgent from '@/components/FloatingAgent.vue'
 
 const route = useRoute()
 const mobileOpen = ref(false)
@@ -10,12 +11,10 @@ const pageTitle = computed(() => String(route.meta.title || '职途智配'))
 const navigation = [
   { to: '/', label: '总览', icon: 'home' },
   { to: '/parsing', label: '数据解析', icon: 'scan' },
-  { to: '/emerging', label: '探新', icon: 'spark' },
-  { to: '/forecast', label: '验证', icon: 'target' },
+  { to: '/emerging', label: '探新验证', icon: 'spark' },
   { to: '/evolution', label: '演化', icon: 'pulse' },
   { to: '/graph', label: '图谱', icon: 'network' },
-  { to: '/matching', label: '匹配', icon: 'match' },
-  { to: '/learning', label: '学习', icon: 'route' },
+  { to: '/matching', label: '匹配规划', icon: 'match' },
   { to: '/audit', label: '审核', icon: 'audit' },
   { to: '/chat', label: '问答', icon: 'chat' }
 ]
@@ -94,5 +93,7 @@ watch(() => route.fullPath, () => {
       <span>职途智配 · 多源异构数据驱动岗位能力图谱系统</span>
       <span>可信证据 · 人工审核 · 动态演化</span>
     </footer>
+
+    <FloatingAgent />
   </div>
 </template>

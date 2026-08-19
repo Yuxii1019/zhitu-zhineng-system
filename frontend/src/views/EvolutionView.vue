@@ -18,7 +18,7 @@ const counts = computed(() => ({
 }))
 
 async function load() {
-  events.value = await api.evolutions() as any[]
+  events.value = await api.evolutions() as unknown as any[]
 }
 
 async function analyze() {

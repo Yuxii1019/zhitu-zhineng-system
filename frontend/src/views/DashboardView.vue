@@ -15,11 +15,10 @@ const error = ref('')
 
 const workflow = [
   { no: '01', title: '数据治理与解析', caption: '数据接入、百万 JD 治理、结构化解析与人工修订', to: '/parsing', icon: 'database' },
-  { no: '02', title: '岗位探新', caption: '由前一年 JD 预测目标年的高潜新岗位', to: '/emerging', icon: 'spark' },
-  { no: '03', title: '年度验证', caption: '用目标年真实 JD 回测预测准确率与可信度', to: '/forecast', icon: 'target' },
-  { no: '04', title: '能力演化', caption: '识别技能新增、弱化与要求变化', to: '/evolution', icon: 'pulse' },
-  { no: '05', title: '能力图谱', caption: '技能点级岗位全景关系网络', to: '/graph', icon: 'network' },
-  { no: '06', title: '人岗匹配', caption: '简历解析、差距诊断与多维匹配', to: '/matching', icon: 'match' }
+  { no: '02', title: '岗位探新与验证', caption: '先预测目标年高潜岗位，再用同年真实 JD 回测正确性', to: '/emerging', icon: 'spark' },
+  { no: '03', title: '能力演化', caption: '识别技能新增、弱化与要求变化', to: '/evolution', icon: 'pulse' },
+  { no: '04', title: '能力图谱', caption: '技能点级岗位全景关系网络', to: '/graph', icon: 'network' },
+  { no: '05', title: '人岗匹配', caption: '简历解析、差距诊断与多维匹配', to: '/matching', icon: 'match' }
 ]
 
 async function load(refresh = false) {

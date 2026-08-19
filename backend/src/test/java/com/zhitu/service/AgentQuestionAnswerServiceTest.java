@@ -31,6 +31,9 @@ class AgentQuestionAnswerServiceTest {
     @Mock Store store;
     @Mock RawDatabaseClient raw;
     @Mock RawJobGovernanceService governance;
+    @Mock AgentDatabaseAnalysisService databaseAnalysis;
+    @Mock EmergingRoleService emergingRoleService;
+    @Mock EvolutionService evolutionService;
     @Mock AiClient ai;
 
     private AgentQuestionAnswerService service;
@@ -41,13 +44,21 @@ class AgentQuestionAnswerServiceTest {
                 store,
                 raw,
                 governance,
+                databaseAnalysis,
+                emergingRoleService,
+                evolutionService,
                 ai,
                 new ObjectMapper(),
                 20000,
-                18000
+                18000,
+                true,
+                300000
         );
         when(store.insert(anyString(), any())).thenReturn(1L);
         when(store.list(argThat(sql -> sql != null && sql.contains("agent_chat_message")), any())).thenReturn(List.of());
+        when(databaseAnalysis.analyze(anyString())).thenReturn(
+                new AgentDatabaseAnalysisService.AnalysisResult(List.of(), List.of(), false)
+        );
     }
 
     @Test
@@ -102,5 +113,80 @@ class AgentQuestionAnswerServiceTest {
         assertTrue(result.answer().startsWith("当前未启用大模型"));
         assertFalse(result.evidence().isEmpty());
         assertTrue(result.suggestedActions().stream().anyMatch(action -> action.contains("AI_API_KEY")));
+    }
+
+    @Test
+    void emptyEmergingTableIsAutomaticallyGeneratedBeforeModelCall() {
+        when(governance.analysisSnapshot()).thenReturn(Map.of(
+                "readyForAnalysis", true,
+                "snapshotVersion", 1809100
+        ));
+        when(store.list(argThat(sql -> sql != null && sql.contains("FROM emerging_candidate")), any()))
+                .thenReturn(
+                        List.of(),
+                        List.of(),
+                        List.of(Map.of(
+                                "candidate_name", "智能体应用工程师",
+                                "required_skills", "大模型、RAG",
+                                "confidence", 0.91
+                        ))
+                );
+        when(emergingRoleService.discover()).thenReturn(Map.of(
+                "trainingYear", 2025,
+                "targetYear", 2026,
+                "candidates", 1
+        ));
+        when(ai.modelName()).thenReturn("qwen-plus");
+        when(ai.complete(anyString(), anyString())).thenReturn(Optional.of(
+                "当前发现智能体应用工程师。[证据3]"
+        ));
+
+        AgentAnswer result = service.answer("当前发现了哪些新岗位？", "session-auto-emerging");
+
+        verify(emergingRoleService).discover();
+        assertTrue(result.evidence().stream().anyMatch(
+                row -> "automatic_analysis_run".equals(row.get("evidenceType"))
+        ));
+        assertTrue(result.evidence().stream().anyMatch(
+                row -> "智能体应用工程师".equals(row.get("candidate_name"))
+        ));
+    }
+
+    @Test
+    void addedSkillQuestionTriggersEvolutionAnalysisInsteadOfRoleSkillLookup() {
+        when(governance.analysisSnapshot()).thenReturn(Map.of(
+                "readyForAnalysis", true,
+                "snapshotVersion", 1809100
+        ));
+        when(store.list(argThat(sql -> sql != null && sql.contains("FROM evolution_event")), any()))
+                .thenReturn(
+                        List.of(),
+                        List.of(),
+                        List.of(Map.of(
+                                "role_name", "Java开发工程师",
+                                "skill_name", "云原生",
+                                "change_type", "ADDED",
+                                "evidence_count", 18
+                        ))
+                );
+        when(evolutionService.analyze()).thenReturn(Map.of(
+                "previousYear", 2025,
+                "currentYear", 2026,
+                "events", 1
+        ));
+        when(ai.modelName()).thenReturn("qwen-plus");
+        when(ai.complete(anyString(), anyString())).thenReturn(Optional.of(
+                "Java岗位新增了云原生技能信号。[证据3]"
+        ));
+
+        AgentAnswer result = service.answer(
+                "Java 岗位最近新增了哪些技能？",
+                "session-auto-evolution"
+        );
+
+        verify(evolutionService).analyze();
+        assertTrue(result.evidence().stream().anyMatch(
+                row -> "skill_evolution_analysis".equals(row.get("evidenceType"))
+        ));
     }
 }

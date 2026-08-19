@@ -38,7 +38,7 @@ app:
     # 配置 API_KEY 后默认启用；仍可用 AI_ENABLED=false 显式关闭。
     enabled: ${AI_ENABLED:true}
     base-url: ${AI_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
-    api-key: ${AI_API_KEY:}
+    api-key: ${AI_API_KEY:${DASHSCOPE_API_KEY:}}
     model: ${AI_MODEL:qwen-plus}
     connect-timeout-ms: ${AI_CONNECT_TIMEOUT_MS:5000}
     read-timeout-ms: ${AI_READ_TIMEOUT_MS:60000}

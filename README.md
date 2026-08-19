@@ -57,7 +57,18 @@ cd ../frontend && npm install && npm run type-check && npm run build
 
 ## 大模型配置
 
-默认 `AI_ENABLED=false`，系统使用可复现规则引擎。需要接入百炼、讯飞星火或其他 OpenAI-Compatible 服务时，在 `.env` 中填写 `AI_BASE_URL`、`AI_API_KEY` 和 `AI_MODEL`。
+问答模块采用“治理数据检索 + 大模型生成”的证据问答链路：先从 `zhitu_governed_job`、`zhitu_governed_job_skill` 和业务分析表中检索证据，再将证据交给 OpenAI-Compatible 模型生成回答。回答中的 `[证据N]` 与前端“查看数据证据”列表一一对应。
+
+在 `.env` 中至少填写：
+
+```dotenv
+AI_ENABLED=true
+AI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+AI_API_KEY=你的API密钥
+AI_MODEL=qwen-plus
+```
+
+只要配置了 `AI_API_KEY` 就会默认启用模型，也可用 `AI_ENABLED=false` 显式关闭。未配置密钥或模型调用失败时，接口会明确降级为“检索模式”，不会再用写死的兜底回答伪装成模型结果。`sessionId` 用于保存最近 6 条对话，支持基于证据的连续追问。
 
 ## 百万历史数据：年度新岗位预测与回测（V3）
 

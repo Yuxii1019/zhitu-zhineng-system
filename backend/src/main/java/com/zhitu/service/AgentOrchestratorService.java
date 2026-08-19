@@ -26,6 +26,7 @@ public class AgentOrchestratorService {
     private final EmergingRoleService emerging;
     private final EvolutionService evolution;
     private final GraphService graph;
+    private final AgentQuestionAnswerService questionAnswer;
 
     public AgentOrchestratorService(
             Store store,
@@ -33,7 +34,8 @@ public class AgentOrchestratorService {
             TemporalDatasetService temporalDataset,
             EmergingRoleService emerging,
             EvolutionService evolution,
-            GraphService graph
+            GraphService graph,
+            AgentQuestionAnswerService questionAnswer
     ) {
         this.store = store;
         this.rawGovernance = rawGovernance;
@@ -41,6 +43,7 @@ public class AgentOrchestratorService {
         this.emerging = emerging;
         this.evolution = evolution;
         this.graph = graph;
+        this.questionAnswer = questionAnswer;
     }
 
     public Map<String, Object> runFull() {
@@ -155,77 +158,15 @@ public class AgentOrchestratorService {
     }
 
     public AgentAnswer chat(String message) {
-        String query = message == null ? "" : message.toLowerCase();
-        List<String> agents = new ArrayList<>();
-        List<Map<String, Object>> evidence = new ArrayList<>();
-        List<String> actions = new ArrayList<>();
-        String answer;
+        return chat(message, "default");
+    }
 
-        if (query.matches("(?s).*(新岗位|萌芽|agent|rag).*")) {
-            agents.add("岗位洞察智能体");
-            agents.add("可信审核智能体");
-            List<Map<String, Object>> candidates = store.list(
-                    "SELECT candidate_name,definition,responsibilities,required_skills,bonus_skills,scenarios," +
-                            "novelty_score,confidence,sample_size,source_count,status " +
-                            "FROM emerging_candidate ORDER BY novelty_score DESC LIMIT 3",
-                    Map.of()
-            );
-            evidence.addAll(candidates);
-            answer = candidates.isEmpty()
-                    ? "当前还没有已更新的新岗位候选。可以先在“探新”页面基于当前治理快照执行一次年度探新。"
-                    : "当前高潜候选包括：" + candidates.stream()
-                    .map(item -> String.valueOf(item.get("candidate_name")))
-                    .toList() + "。这些结果来自当前治理快照，建议结合可信审核后发布。";
-            actions.add("前往探新页重新运行当前年度候选");
-            actions.add("前往审核页检查高风险候选");
-        } else if (query.matches("(?s).*(演化|技能变化|弱化|新增技能).*")) {
-            agents.add("岗位洞察智能体");
-            agents.add("可信审核智能体");
-            List<Map<String, Object>> events = store.list(
-                    "SELECT role_name,skill_name,change_type,explanation,evidence_count,confidence,status " +
-                            "FROM evolution_event ORDER BY confidence DESC LIMIT 5",
-                    Map.of()
-            );
-            evidence.addAll(events);
-            answer = events.isEmpty()
-                    ? "当前还没有能力演化事件。可以在“演化”页面基于当前治理快照重新执行一次分析。"
-                    : "当前已检测到 " + events.size() + " 条高优先级能力变化，可在演化页查看证据并进入人工审核。";
-            actions.add("重新运行能力演化分析");
-        } else if (query.matches("(?s).*(匹配|简历|差距|缺口).*")) {
-            agents.add("用户画像与匹配智能体");
-            List<Map<String, Object>> reports = store.list(
-                    "SELECT m.id,m.overall_score,m.skill_score,r.role_name,p.person_name,m.created_at " +
-                            "FROM match_report m JOIN job_role r ON r.id=m.role_id " +
-                            "JOIN resume_profile p ON p.id=m.resume_id ORDER BY m.id DESC LIMIT 3",
-                    Map.of()
-            );
-            evidence.addAll(reports);
-            answer = reports.isEmpty()
-                    ? "当前还没有匹配报告。进入“匹配”页面刷新岗位列表，再基于当前治理快照执行诊断即可。"
-                    : "最近已生成 " + reports.size() + " 份匹配报告。匹配页每次执行诊断时都会重新读取当前治理快照中的岗位技能要求。";
-            actions.add("刷新匹配页岗位目录并重新诊断");
-        } else {
-            agents.add("数据治理智能体");
-            agents.add("岗位洞察智能体");
-            Map<String, Object> snapshot;
-            try {
-                snapshot = rawGovernance.analysisSnapshot();
-                evidence.add(snapshot);
-                answer = "当前系统采用增量快照模式：至少治理 100 条 JD 后即可使用各业务模块。当前快照版本为 " +
-                        snapshot.getOrDefault("snapshotVersion", 0) + " 条；每次进入功能页前点击刷新/更新即可使用最新数据。";
-            } catch (Exception ex) {
-                answer = "当前百万岗位数据源暂不可用，请先检查 MySQL 连接；其他 H2 演示功能仍可继续使用。";
-            }
-            actions.add("在需要的页面点击刷新或重新分析");
-        }
+    public AgentAnswer chat(String message, String sessionId) {
+        return questionAnswer.answer(message, sessionId);
+    }
 
-        return new AgentAnswer(
-                answer,
-                agents,
-                evidence,
-                actions,
-                evidence.isEmpty() ? 0.78 : 0.91
-        );
+    public Map<String, Object> chatStatus() {
+        return questionAnswer.status();
     }
 
     public List<Map<String, Object>> runs() {

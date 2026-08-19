@@ -151,5 +151,6 @@ export const api = {
   ),
 
   chat: (message: string, sessionId = 'demo') => http.post('/agent/chat', { message, sessionId }),
+  agentStatus: () => http.get('/agent/status'),
   runs: () => http.get('/agent/runs')
 }

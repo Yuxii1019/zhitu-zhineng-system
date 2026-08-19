@@ -1,11 +1,22 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { api } from '@/api'
 import AppIcon from '@/components/AppIcon.vue'
 
 const input = ref('')
 const busy = ref(false)
 const box = ref<HTMLElement>()
+const modelStatus = ref<any>({ enabled: false, model: '', mode: 'LOADING' })
+const sessionId = (() => {
+  const key = 'zhitu-agent-session-id'
+  const existing = sessionStorage.getItem(key)
+  if (existing) return existing
+  const created = typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `web-${Date.now()}-${Math.random().toString(16).slice(2)}`
+  sessionStorage.setItem(key, created)
+  return created
+})()
 
 const agents = [
   ['数据治理智能体', 'database'],
@@ -43,7 +54,7 @@ async function send(text?: string) {
   busy.value = true
   await scrollBottom()
   try {
-    const result: any = await api.chat(question)
+    const result: any = await api.chat(question, sessionId)
     messages.value.push({
       role: 'assistant',
       text: result.answer,
@@ -59,6 +70,14 @@ async function send(text?: string) {
     await scrollBottom()
   }
 }
+
+onMounted(async () => {
+  try {
+    modelStatus.value = await api.agentStatus()
+  } catch {
+    modelStatus.value = { enabled: false, model: '', mode: 'STATUS_UNAVAILABLE' }
+  }
+})
 </script>
 
 <template>
@@ -99,7 +118,9 @@ async function send(text?: string) {
       <section class="chat-main">
         <header class="chat-header">
           <div><b>岗位能力咨询</b><span>回答基于当前系统数据</span></div>
-          <span class="status-badge good">证据模式</span>
+          <span class="status-badge" :class="modelStatus.enabled ? 'good' : ''">
+            {{ modelStatus.enabled ? `大模型证据模式 · ${modelStatus.model}` : '检索模式 · 未配置大模型' }}
+          </span>
         </header>
 
         <div ref="box" class="messages">

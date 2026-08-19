@@ -20,5 +20,7 @@
 - `GET /api/learning/{id}`：学习路径详情
 - `GET /api/audits/pending`：待审核项
 - `POST /api/audits/{type}/{id}/decision`：通过/驳回/修改，`type` 为 `EMERGING_ROLE` 或 `EVOLUTION`
-- `POST /api/agent/chat`：多智能体问答
+- `POST /api/agent/chat`：基于治理后 JD 与业务分析证据的大模型问答，请求体为 `{ "message": "...", "sessionId": "..." }`
+- `GET /api/agent/status`：查看问答当前为大模型证据模式还是检索模式（不返回 API 密钥）
+- `GET /api/agent/runs`：查看包含问答模式、意图和证据数量的智能体运行记录
 - `POST /api/orchestrator/run-full-pipeline`：执行完整闭环

@@ -35,10 +35,18 @@ app:
   upload-dir: ${UPLOAD_DIR:../uploads}
 
   ai:
-    enabled: ${AI_ENABLED:false}
+    # 配置 API_KEY 后默认启用；仍可用 AI_ENABLED=false 显式关闭。
+    enabled: ${AI_ENABLED:true}
     base-url: ${AI_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
     api-key: ${AI_API_KEY:}
     model: ${AI_MODEL:qwen-plus}
+    connect-timeout-ms: ${AI_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${AI_READ_TIMEOUT_MS:60000}
+    max-tokens: ${AI_MAX_TOKENS:1200}
+    retrieval:
+      # 先在最近的治理数据窗口内检索，避免每次问答扫描百万行 MEDIUMTEXT。
+      recent-raw-rows: ${AI_RETRIEVAL_RECENT_RAW_ROWS:20000}
+      max-context-chars: ${AI_MAX_CONTEXT_CHARS:18000}
 
   # 第二数据源：只服务“百万历史岗位年度预测验证”。
   # 默认直接连接你截图中的 career_data_governance.dataset_job_raw。

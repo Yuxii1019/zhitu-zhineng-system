@@ -30,7 +30,7 @@ management:
         include: health,info,metrics
 
 app:
-  cors-origin: http://localhost:5173
+  cors-origins: ${APP_CORS_ORIGINS:http://localhost:5173,https://www.zhituzhipei.cc,https://zhituzhipei.cc}
   data-file: ${DATA_FILE:../data/sample-jd-120.csv}
   upload-dir: ${UPLOAD_DIR:../uploads}
 

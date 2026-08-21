@@ -91,6 +91,11 @@ watch(() => route.fullPath, () => {
 
     <footer class="app-footer">
       <span>职途智配 · 多源异构数据驱动岗位能力图谱系统</span>
+      <a
+        href="https://beian.miit.gov.cn/"
+        target="_blank"
+        rel="noopener noreferrer"
+      >鄂ICP备2026045194号</a>
       <span>可信证据 · 人工审核 · 动态演化</span>
     </footer>
 

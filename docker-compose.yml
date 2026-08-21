@@ -32,13 +32,14 @@ services:
       AI_CONNECT_TIMEOUT_MS: ${AI_CONNECT_TIMEOUT_MS:-5000}
       AI_READ_TIMEOUT_MS: ${AI_READ_TIMEOUT_MS:-60000}
       AI_MAX_TOKENS: ${AI_MAX_TOKENS:-1200}
+      APP_CORS_ORIGINS: ${APP_CORS_ORIGINS:-http://localhost:5173,https://www.zhituzhipei.cc,https://zhituzhipei.cc}
     ports: ["8080:8080"]
     volumes: [./uploads:/app/uploads]
     depends_on:
       mysql: {condition: service_healthy}
       redis: {condition: service_started}
   frontend:
-    build: frontend-old
+    build: frontend
     ports: ["5173:80"]
     depends_on: [backend]
 volumes:
